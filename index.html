@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<title>Planificateur de tâches & budget</title>
+<style>html,body{margin:0;padding:0;background:#faf9f7;}</style>
+</head>
+<body>
+<div id="app">
+  <p style="text-align:center;padding:40px;color:#888;font-family:sans-serif;">Chargement…</p>
+</div>
+
+<style>
+  :root {
+    --bg: #faf9f7;
+    --card: #ffffff;
+    --ink: #1f1d1b;
+    --ink-soft: #6b6560;
+    --line: #e8e4df;
+    --accent: #2f6f4f;
+    --accent-soft: #e6f0ea;
+    --warn: #b5651d;
+    --warn-soft: #fbeee3;
+    --danger: #a83232;
+    --track: #efece7;
+  }
+  * { box-sizing: border-box; }
+  #app {
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    padding: 20px;
+    max-width: 720px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; }
+  h2 { font-size: 1rem; margin: 0 0 10px; color: var(--ink); }
+  .subtitle { color: var(--ink-soft); font-size: 0.85rem; margin-bottom: 18px; }
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .summary .box {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px;
+    text-align: center;
+  }
+  .summary .box .label { font-size: 0.72rem; color: var(--ink-soft); }
+  .summary .box .value { font-size: 1.15rem; font-weight: 600; margin-top: 2px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .row input, .row select {
+    flex: 1 1 120px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 0.9rem;
+    background: #fff;
+    color: var(--ink);
+  }
+  button {
+    cursor: pointer;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { background: #245b40; }
+  .btn-ghost { background: transparent; color: var(--ink-soft); border: 1px solid var(--line); width: 100%; margin-top: 4px; }
+  .btn-ghost:hover { background: #f2f0ed; }
+  .btn-danger { background: transparent; color: var(--danger); border: 1px solid #eecece; padding: 4px 8px; font-size: 0.75rem; }
+  .btn-row { display: flex; gap: 8px; }
+  .btn-row .btn-ghost { margin-top: 0; }
+  .task {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .task:last-child { border-bottom: none; }
+  .task-top { display: flex; align-items: center; gap: 10px; }
+  .task .info { flex: 1; min-width: 0; }
+  .task .name { font-weight: 600; font-size: 0.92rem; }
+  .task .meta { font-size: 0.75rem; color: var(--ink-soft); margin-top: 1px; }
+  .task .status { font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
+  .task.ready .status { color: var(--accent); }
+  .task.waiting .status { color: var(--warn); }
+  .task.done { opacity: 0.55; }
+  .task.done .name { text-decoration: line-through; }
+  .bar-track {
+    height: 6px;
+    background: var(--track);
+    border-radius: 4px;
+    margin-top: 8px;
+    overflow: hidden;
+  }
+  .bar-fill { height: 100%; background: var(--accent); }
+  .task.waiting .bar-fill { background: var(--warn); }
+  .empty { color: var(--ink-soft); font-size: 0.85rem; padding: 8px 0; }
+  .budget-entry {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 0; font-size: 0.85rem; border-bottom: 1px solid var(--line);
+  }
+  .budget-entry:last-child { border-bottom: none; }
+  .actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .tiny-btn { background: #f2f0ed; color: var(--ink-soft); padding: 3px 8px; font-size: 0.72rem; border-radius: 6px; }
+  .tiny-btn:hover { background: #e8e4df; }
+  .field-label { font-size: 0.7rem; color: var(--ink-soft); width: 100%; margin: 4px 0 -4px; }
+</style>
+
+<script>
+(function () {
+  const STORAGE_KEY = 'planificateur-taches-budget:v3';
+
+  // --- Stockage : utilise window.storage si disponible (environnement Claude.ai),
+  // sinon se rabat sur localStorage (déploiement autonome, ex: GitHub Pages, sur téléphone). ---
+  async function storageGet(key) {
+    if (typeof window.storage !== 'undefined' && window.storage) {
+      try { return await window.storage.get(key); } catch (e) { return null; }
+    }
+    try {
+      const v = localStorage.getItem(key);
+      return v !== null ? { value: v } : null;
+    } catch (e) { return null; }
+  }
+
+  async function storageSet(key, value) {
+    if (typeof window.storage !== 'undefined' && window.storage) {
+      try { return await window.storage.set(key, value); } catch (e) { return null; }
+    }
+    try {
+      localStorage.setItem(key, value);
+      return { value };
+    } catch (e) { return null; }
+  }
+
+  // Injected by Claude when the user adds items via chat. Left empty by default.
+  // Shape: {
+  //   tasks: [ {id,name,cost,urgency,plaisir,echeance,note} ],
+  //   budgetEntries: [ {id,amount,date,note} ],
+  //   taskUpdates: [ {name, cost?, urgency?, plaisir?, echeance?, note?} ],  // édite une tâche existante (match par nom, insensible à la casse)
+  //   resetProvisioned: false  // si true, remet à 0 le provisionnement de toutes les tâches et renvoie la somme dans "non affecté"
+  // }
+  const PENDING_IMPORTS = /*__PENDING_IMPORTS__*/ { tasks: [], budgetEntries: [] };
+
+  // Urgence : 1 = très urgent, 2 = normal, 3 = pas urgent (échelle inversée choisie par l'utilisateur)
+  const URGENCY_LABELS = { 1: '1 – très urgent', 2: '2 – normal', 3: '3 – pas urgent' };
+  // Plaisir : 1 = peu motivant, 5 = très motivant
+  const PLAISIR_LABELS = { 1: '1', 2: '2', 3: '3', 4: '4', 5: '5 – 😄' };
+
+  // state.tasks[i]: {id,name,cost,urgency,plaisir,echeance,provisioned,status,note,dateAdded}
+  // state.budgetEntries[i]: {id,amount,date,note,allocation}
+  // state.unallocated: montant non encore réparti (reçu alors qu'aucune tâche n'était en attente)
+  let state = { tasks: [], budgetEntries: [], unallocated: 0 };
+
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  // Poids d'urgence : l'échelle utilisateur va de 1 (très urgent) à 3 (pas urgent),
+  // donc on l'inverse (4 - urgence) pour qu'un score élevé = plus de part du budget.
+  function urgencyWeight(u) {
+    return 4 - u;
+  }
+
+  // Part de chaque apport dédiée spécifiquement à l'échéance (le reste, 1 - ECHEANCE_SHARE,
+  // continue de se répartir à parts égales entre coût / urgence / plaisir).
+  const ECHEANCE_SHARE = 0.15;
+  // Horizon (en jours) à partir duquel une échéance commence à peser dans la tranche qui lui est dédiée.
+  const ECHEANCE_HORIZON_DAYS = 1095; // ~3 ans
+
+  // Poids linéaire d'une tâche sur la tranche "échéance" : 0 si la date est à plus de
+  // ECHEANCE_HORIZON_DAYS, et croît linéairement jusqu'à ECHEANCE_HORIZON_DAYS à mesure
+  // que la date se rapproche (poids maximal si la date est dépassée).
+  function echeanceWeight(t) {
+    if (!t.echeance) return 0;
+    const days = (new Date(t.echeance) - new Date()) / 86400000;
+    return Math.max(0, ECHEANCE_HORIZON_DAYS - days);
+  }
+
+  // Répartit un montant entre les tâches en attente et pas totalement couvertes, en deux tranches
+  // calculées simultanément :
+  // - ECHEANCE_SHARE (15% par défaut) de l'apport se répartit entre les tâches ayant une échéance
+  //   proche, au prorata de leur poids linéaire. S'il n'y a aucune tâche à échéance dans l'horizon,
+  //   cette tranche rejoint la répartition normale.
+  // - Le reste se répartit à parts égales (1/3 chacun) entre coût, urgence et plaisir.
+  // Ce qui ne peut pas être réparti (aucune tâche en attente) part dans "unallocated".
+  // Retourne le détail de la répartition ({ toUnallocated, byTask: [{taskId, amount}] })
+  // pour pouvoir l'annuler exactement si l'apport correspondant est supprimé plus tard.
+  function allocateAmount(amount) {
+    const stillPending = state.tasks.filter(t => t.status !== 'termine' && (t.cost - t.provisioned) > 0.0001);
+    if (stillPending.length === 0) {
+      state.unallocated += amount;
+      return { toUnallocated: amount, byTask: [] };
+    }
+
+    const byTask = [];
+    let echeanceAmount = amount * ECHEANCE_SHARE;
+    let restAmount = amount - echeanceAmount;
+
+    const echeanceCandidates = stillPending
+      .map(t => ({ t, w: echeanceWeight(t) }))
+      .filter(x => x.w > 0);
+    const totalEcheanceWeight = echeanceCandidates.reduce((s, x) => s + x.w, 0);
+
+    if (totalEcheanceWeight > 0) {
+      echeanceCandidates.forEach(({ t, w }) => {
+        const given = echeanceAmount * (w / totalEcheanceWeight);
+        t.provisioned += given;
+        byTask.push({ taskId: t.id, amount: given });
+      });
+    } else {
+      restAmount += echeanceAmount;
+    }
+
+    const totalCost = stillPending.reduce((s, t) => s + t.cost, 0);
+    const totalUrgency = stillPending.reduce((s, t) => s + urgencyWeight(t.urgency), 0);
+    const totalPlaisir = stillPending.reduce((s, t) => s + t.plaisir, 0);
+
+    stillPending.forEach(t => {
+      const costShare = totalCost > 0 ? t.cost / totalCost : 1 / stillPending.length;
+      const urgencyShare = totalUrgency > 0 ? urgencyWeight(t.urgency) / totalUrgency : 1 / stillPending.length;
+      const plaisirShare = totalPlaisir > 0 ? t.plaisir / totalPlaisir : 1 / stillPending.length;
+      const finalShare = (costShare + urgencyShare + plaisirShare) / 3;
+      const given = restAmount * finalShare;
+      t.provisioned += given;
+      byTask.push({ taskId: t.id, amount: given });
+    });
+
+    return { toUnallocated: 0, byTask };
+  }
+
+  // Annule exactement la répartition d'un apport (utilisé quand on supprime cet apport).
+  function reverseAllocation(allocation) {
+    if (!allocation) return;
+    if (allocation.toUnallocated) {
+      state.unallocated = Math.max(0, state.unallocated - allocation.toUnallocated);
+    }
+    (allocation.byTask || []).forEach(a => {
+      const t = state.tasks.find(t => t.id === a.taskId);
+      if (t) t.provisioned = Math.max(0, t.provisioned - a.amount);
+    });
+  }
+
+  async function loadState() {
+    try {
+      const res = await storageGet(STORAGE_KEY);
+      if (res && res.value) {
+        state = JSON.parse(res.value);
+        if (typeof state.unallocated !== 'number') state.unallocated = 0;
+        if (!Array.isArray(state.tasks)) state.tasks = [];
+        if (!Array.isArray(state.budgetEntries)) state.budgetEntries = [];
+      }
+    } catch (e) {
+      // pas encore de données
+    }
+
+    let changed = false;
+
+    if (PENDING_IMPORTS.taskUpdates && PENDING_IMPORTS.taskUpdates.length) {
+      PENDING_IMPORTS.taskUpdates.forEach(u => {
+        const t = state.tasks.find(t => t.status !== 'termine' && t.name.toLowerCase() === String(u.name || '').toLowerCase());
+        if (t) {
+          if (u.cost !== undefined) t.cost = Number(u.cost);
+          if (u.urgency !== undefined) t.urgency = Number(u.urgency);
+          if (u.plaisir !== undefined) t.plaisir = Number(u.plaisir);
+          if (u.echeance !== undefined) t.echeance = u.echeance;
+          if (u.note !== undefined) t.note = u.note;
+        }
+      });
+      changed = true;
+    }
+
+    if (PENDING_IMPORTS.tasks && PENDING_IMPORTS.tasks.length) {
+      PENDING_IMPORTS.tasks.forEach(t => {
+        state.tasks.push({
+          id: t.id || uid(),
+          name: t.name,
+          cost: Number(t.cost) || 0,
+          urgency: Number(t.urgency) || 2,
+          plaisir: Number(t.plaisir) || 3,
+          echeance: t.echeance || null,
+          provisioned: 0,
+          status: 'a_faire',
+          note: t.note || '',
+          dateAdded: t.dateAdded || new Date().toISOString()
+        });
+      });
+      changed = true;
+    }
+
+    if (PENDING_IMPORTS.budgetEntries && PENDING_IMPORTS.budgetEntries.length) {
+      PENDING_IMPORTS.budgetEntries.forEach(b => {
+        const amount = Number(b.amount) || 0;
+        const allocation = allocateAmount(amount);
+        state.budgetEntries.push({
+          id: b.id || uid(),
+          amount,
+          date: b.date || new Date().toISOString().slice(0, 10),
+          note: b.note || '',
+          allocation
+        });
+      });
+      changed = true;
+    }
+
+    if (PENDING_IMPORTS.resetProvisioned) {
+      let freed = 0;
+      state.tasks.forEach(t => {
+        if (t.status !== 'termine') freed += t.provisioned;
+        t.provisioned = 0;
+      });
+      state.unallocated += freed;
+      state.budgetEntries.forEach(b => { delete b.allocation; });
+      changed = true;
+    }
+
+    if (changed) await saveState();
+    render();
+  }
+
+  async function saveState() {
+    try {
+      await storageSet(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      console.error('Erreur de sauvegarde', e);
+    }
+  }
+
+  function euros(n) {
+    return n.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €';
+  }
+
+  function computeView() {
+    const totalBudget = state.budgetEntries.reduce((s, b) => s + b.amount, 0);
+    const doneCost = state.tasks.filter(t => t.status === 'termine').reduce((s, t) => s + t.cost, 0);
+
+    const pending = state.tasks.filter(t => t.status !== 'termine');
+    const rows = pending.map(t => {
+      const pct = t.cost > 0 ? t.provisioned / t.cost : 0;
+      return { task: t, pct, ready: pct >= 1, manque: Math.max(0, t.cost - t.provisioned) };
+    });
+    rows.sort((a, b) => b.pct - a.pct || a.task.dateAdded.localeCompare(b.task.dateAdded));
+
+    return { totalBudget, doneCost, unallocated: state.unallocated, rows };
+  }
+
+  function render() {
+    const { totalBudget, doneCost, unallocated, rows } = computeView();
+    const app = document.getElementById('app');
+
+    app.innerHTML = `
+      <h1>Planificateur de tâches &amp; budget</h1>
+      <div class="subtitle">Chaque apport se répartit entre les tâches en attente : 15% selon l'échéance, puis 1/3 coût, 1/3 urgence, 1/3 plaisir sur le reste.</div>
+
+      <div class="summary">
+        <div class="box"><div class="label">Budget total apporté</div><div class="value">${euros(totalBudget)}</div></div>
+        <div class="box"><div class="label">Déjà dépensé</div><div class="value">${euros(doneCost)}</div></div>
+        <div class="box"><div class="label">Non affecté</div><div class="value">${euros(unallocated)}</div></div>
+      </div>
+
+      <div class="card">
+        <h2>Échéancier (provisionnement par tâche)</h2>
+        ${rows.length === 0 ? '<div class="empty">Aucune tâche en attente.</div>' : rows.map(r => `
+          <div class="task ${r.ready ? 'ready' : 'waiting'}">
+            <div class="task-top">
+              <div class="info">
+                <div class="name">${escapeHtml(r.task.name)}</div>
+                <div class="meta">${euros(r.task.provisioned)} / ${euros(r.task.cost)} · urgence ${r.task.urgency} · plaisir ${r.task.plaisir}${r.task.echeance ? ' · échéance ' + r.task.echeance : ''}${r.task.note ? ' · ' + escapeHtml(r.task.note) : ''}</div>
+              </div>
+              <div class="status">${r.ready ? 'Finançable' : Math.round(r.pct * 100) + '% · manque ' + euros(r.manque)}</div>
+              <div class="actions">
+                <button class="tiny-btn" data-action="done" data-id="${r.task.id}">✓ fait</button>
+                <button class="btn-danger" data-action="delete-task" data-id="${r.task.id}">✕</button>
+              </div>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round(r.pct * 100))}%"></div></div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="card">
+        <h2>Ajouter une tâche</h2>
+        <div class="row">
+          <input id="taskName" placeholder="Nom de la tâche" />
+        </div>
+        <div class="row">
+          <input id="cost" type="number" placeholder="Coût €" min="0" step="1" />
+        </div>
+        <div class="row">
+          <select id="urgency">
+            ${Object.entries(URGENCY_LABELS).map(([v, l]) => `<option value="${v}" ${v==='2'?'selected':''}>${l}</option>`).join('')}
+          </select>
+          <select id="plaisir">
+            ${Object.entries(PLAISIR_LABELS).map(([v, l]) => `<option value="${v}" ${v==='3'?'selected':''}>Plaisir ${l}</option>`).join('')}
+          </select>
+        </div>
+        <div class="row">
+          <input id="taskNote" placeholder="Note (optionnel)" />
+          <input id="taskEcheance" type="date" placeholder="Échéance (optionnel)" />
+          <span class="field-label">Échéance : uniquement si une date limite existe, sinon laisser vide.</span>
+        </div>
+        <button class="btn-primary" id="addTaskBtn">Ajouter la tâche</button>
+      </div>
+
+      <div class="card">
+        <h2>Apports de budget</h2>
+        ${state.budgetEntries.length === 0 ? '<div class="empty">Aucun apport enregistré.</div>' : state.budgetEntries.slice().reverse().map(b => `
+          <div class="budget-entry">
+            <span>${b.date} — ${euros(b.amount)}${b.note ? ' · ' + escapeHtml(b.note) : ''}</span>
+            <button class="btn-danger" data-action="delete-budget" data-id="${b.id}">✕</button>
+          </div>
+        `).join('')}
+        <div class="row" style="margin-top:12px;">
+          <input id="budgetAmount" type="number" placeholder="Montant €" min="0" step="1" />
+          <input id="budgetDate" type="date" value="${new Date().toISOString().slice(0,10)}" />
+        </div>
+        <div class="row">
+          <input id="budgetNote" placeholder="Note (optionnel)" />
+        </div>
+        <button class="btn-primary" id="addBudgetBtn">Ajouter l'apport</button>
+        ${unallocated > 0 ? `<button class="btn-ghost" id="reallocateBtn">Répartir le solde non affecté (${euros(unallocated)})</button>` : ''}
+      </div>
+
+      <div class="card">
+        <h2>Tâches terminées</h2>
+        ${state.tasks.filter(t => t.status === 'termine').length === 0 ? '<div class="empty">Aucune tâche terminée pour le moment.</div>' : state.tasks.filter(t => t.status === 'termine').map(t => `
+          <div class="task done">
+            <div class="task-top">
+              <div class="info">
+                <div class="name">${escapeHtml(t.name)}</div>
+                <div class="meta">${euros(t.cost)}</div>
+              </div>
+              <div class="actions">
+                <button class="tiny-btn" data-action="undone" data-id="${t.id}">↺ rouvrir</button>
+                <button class="btn-danger" data-action="delete-task" data-id="${t.id}">✕</button>
+              </div>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="card">
+        <h2>Sauvegarde</h2>
+        <div class="field-label" style="margin-bottom:8px;">Utile pour transférer tes données entre appareils (ex: après une installation sur GitHub Pages) ou faire une copie de secours.</div>
+        <div class="btn-row">
+          <button class="btn-ghost" id="exportBtn">⬇ Télécharger une sauvegarde (JSON)</button>
+          <button class="btn-ghost" id="restoreBtn">⬆ Restaurer une sauvegarde</button>
+        </div>
+        <input type="file" id="restoreFile" accept="application/json" style="display:none" />
+      </div>
+    `;
+
+    document.getElementById('addTaskBtn').onclick = onAddTask;
+    document.getElementById('addBudgetBtn').onclick = onAddBudget;
+    document.getElementById('exportBtn').onclick = onExport;
+    document.getElementById('restoreBtn').onclick = () => document.getElementById('restoreFile').click();
+    document.getElementById('restoreFile').onchange = onRestoreFile;
+    const reallocBtn = document.getElementById('reallocateBtn');
+    if (reallocBtn) reallocBtn.onclick = onReallocate;
+    app.querySelectorAll('[data-action="done"]').forEach(b => b.onclick = () => setStatus(b.dataset.id, 'termine'));
+    app.querySelectorAll('[data-action="undone"]').forEach(b => b.onclick = () => setStatus(b.dataset.id, 'a_faire'));
+    app.querySelectorAll('[data-action="delete-task"]').forEach(b => b.onclick = () => deleteTask(b.dataset.id));
+    app.querySelectorAll('[data-action="delete-budget"]').forEach(b => b.onclick = () => deleteBudget(b.dataset.id));
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  async function onAddTask() {
+    const name = document.getElementById('taskName').value.trim();
+    const cost = Number(document.getElementById('cost').value);
+    const urgency = Number(document.getElementById('urgency').value);
+    const plaisir = Number(document.getElementById('plaisir').value);
+    const note = document.getElementById('taskNote').value.trim();
+    const echeance = document.getElementById('taskEcheance').value || null;
+    if (!name || !cost) return;
+    state.tasks.push({ id: uid(), name, cost, urgency, plaisir, echeance, provisioned: 0, status: 'a_faire', note, dateAdded: new Date().toISOString() });
+    await saveState();
+    render();
+  }
+
+  async function onAddBudget() {
+    const amount = Number(document.getElementById('budgetAmount').value);
+    const date = document.getElementById('budgetDate').value || new Date().toISOString().slice(0,10);
+    const note = document.getElementById('budgetNote').value.trim();
+    if (!amount) return;
+    const allocation = allocateAmount(amount);
+    state.budgetEntries.push({ id: uid(), amount, date, note, allocation });
+    await saveState();
+    render();
+  }
+
+  async function onReallocate() {
+    const amount = state.unallocated;
+    state.unallocated = 0;
+    allocateAmount(amount);
+    await saveState();
+    render();
+  }
+
+  async function setStatus(id, status) {
+    const t = state.tasks.find(t => t.id === id);
+    if (t) t.status = status;
+    await saveState();
+    render();
+  }
+
+  async function deleteTask(id) {
+    state.tasks = state.tasks.filter(t => t.id !== id);
+    await saveState();
+    render();
+  }
+
+  async function deleteBudget(id) {
+    const entry = state.budgetEntries.find(b => b.id === id);
+    if (entry) reverseAllocation(entry.allocation);
+    state.budgetEntries = state.budgetEntries.filter(b => b.id !== id);
+    await saveState();
+    render();
+  }
+
+  function onExport() {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'planificateur-sauvegarde-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  async function onRestoreFile(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed || !Array.isArray(parsed.tasks) || !Array.isArray(parsed.budgetEntries)) {
+        alert('Fichier de sauvegarde invalide.');
+        e.target.value = '';
+        return;
+      }
+      if (!confirm('Restaurer cette sauvegarde va remplacer toutes les données actuellement affichées ici. Continuer ?')) {
+        e.target.value = '';
+        return;
+      }
+      state = parsed;
+      if (typeof state.unallocated !== 'number') state.unallocated = 0;
+      await saveState();
+      render();
+    } catch (err) {
+      alert('Impossible de lire ce fichier (JSON invalide).');
+    }
+    e.target.value = '';
+  }
+
+  loadState();
+})();
+</script>
+</body>
+</html>
